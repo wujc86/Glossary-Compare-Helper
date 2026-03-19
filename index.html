@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>學術名詞審查比對助手</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+    <style>
+        :root { --primary: #1a73e8; --success: #34a853; --bg: #f8f9fa; --border: #dadce0; }
+        body { font-family: 'PingFang TC', 'Microsoft JhengHei', sans-serif; background: var(--bg); padding: 20px; color: #3c4043; line-height: 1.6; }
+        .container { max-width: 900px; margin: 0 auto; background: white; padding: 40px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+        
+        h2 { color: var(--primary); text-align: center; margin-bottom: 20px; border-bottom: 2px solid #eee; padding-bottom: 15px; }
+
+        /* 使用說明樣式 */
+        .instruction-card { background: #e8f0fe; border-left: 5px solid var(--primary); padding: 20px; border-radius: 8px; margin-bottom: 30px; font-size: 14px; }
+        .instruction-card h3 { margin-top: 0; color: var(--primary); font-size: 16px; }
+        .rule-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: white; border-radius: 4px; overflow: hidden; }
+        .rule-table th, .rule-table td { padding: 10px; border: 1px solid #dee2e6; text-align: left; }
+        .rule-table th { background: #f1f3f4; color: #5f6368; }
+
+        .section { border: 2px solid #eee; padding: 25px; border-radius: 10px; margin-bottom: 25px; transition: 0.3s; background: #fff; }
+        .section.active { border-color: var(--primary); background: #f1f7fe; }
+        .section.disabled { opacity: 0.5; pointer-events: none; background: #fafafa; }
+        
+        .label-title { display: block; margin-bottom: 10px; font-size: 18px; font-weight: bold; color: #202124; }
+        .hint { font-size: 13px; color: #70757a; margin-bottom: 15px; }
+        
+        input[type="file"] { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px; background: #fff; cursor: pointer; }
+        
+        #source-col-select { margin-top: 20px; padding: 15px; background: #fff; border: 1px solid var(--border); border-radius: 6px; }
+        select { width: 100%; padding: 12px; margin-top: 8px; border-radius: 4px; border: 1px solid var(--border); font-size: 15px; }
+
+        .btn { padding: 16px; border: none; border-radius: 8px; cursor: pointer; font-weight: bold; width: 100%; font-size: 16px; transition: 0.2s; margin-top: 20px; }
+        .btn-primary { background: var(--primary); color: white; box-shadow: 0 4px 10px rgba(26, 115, 232, 0.3); }
+        .btn-primary:disabled { background: #ccc; box-shadow: none; cursor: not-allowed; }
+
+        #main-status { text-align: center; margin-top: 15px; font-weight: bold; color: var(--primary); }
+        .status-ready { color: var(--success); font-weight: bold; margin-top: 10px; display: block; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>學術名詞審查比對助手</h2>
+
+    <div class="instruction-card">
+        <h3>💡 工具使用說明</h3>
+        <p>本工具用於比對「來源 Excel」與「參考 ODS」之間的英文名稱關聯。比對採 <b>不分大小寫</b> 且 <b>以單字為單位</b>（避免字元片段誤判）。</p>
+        <table class="rule-table">
+            <thead>
+                <tr>
+                    <th>工作表名稱</th>
+                    <th>比對邏輯 (Type)</th>
+                    <th>範例 (來源 ➔ 參考)</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><b>參考資料一</b></td>
+                    <td>完全相同</td>
+                    <td>Hello ➔ Hello</td>
+                </tr>
+                <tr>
+                    <td><b>參考資料二</b></td>
+                    <td>來源是被包含者 (單字匹配)</td>
+                    <td>Hello ➔ Hello World</td>
+                </tr>
+                <tr>
+                    <td><b>參考資料三</b></td>
+                    <td>來源是包含者 (含有參考單字)</td>
+                    <td>Hello World ➔ Hello</td>
+                </tr>
+            </tbody>
+        </table>
+        <p style="margin-top:10px; font-size: 12px; color: #666;">* 註：部分匹配必須為完整單字，例如「App」不會匹配到「Apple」。</p>
+    </div>
+    
+    <div class="section" id="ref-section">
+        <span class="label-title">1. 建置參考庫 (ODS 檔案)</span>
+        <div class="hint">可一次選取或拖入多個 ODS。檔案內需含「英文名稱」與「中文名稱」欄位。</div>
+        <input type="file" id="ref-files" accept=".ods" multiple />
+        <div id="ref-status"></div>
+    </div>
+
+    <div class="section disabled" id="source-section">
+        <span class="label-title">2. 上傳比對資料 (Excel 檔案)</span>
+        <div class="hint">請上傳欲進行比對分析的來源 .xlsx 檔案。</div>
+        <input type="file" id="source-file" accept=".xlsx" />
+        
+        <div id="source-col-select" style="display:none;">
+            <label style="font-weight: bold; font-size: 14px;">請選擇來源檔案中要比對的欄位：</label>
+            <select id="col-dropdown"></select>
+        </div>
+    </div>
+
+    <button id="run-btn" class="btn btn-primary" disabled>執行比對並下載結果</button>
+    <div id="main-status"></div>
+</div>
+
+<script>
+    let referenceLibrary = []; 
+    let sourceWorkbook = null;
+    let sourceFileName = "";
+
+    // 1. 處理 ODS 參考資料讀取
+    document.getElementById('ref-files').addEventListener('change', async function(e) {
+        const files = e.target.files;
+        if (!files.length) return;
+
+        referenceLibrary = [];
+        let loadedCount = 0;
+        const statusDiv = document.getElementById('ref-status');
+        statusDiv.innerText = "讀取 ODS 中...";
+
+        try {
+            for (let file of files) {
+                const data = await file.arrayBuffer();
+                const workbook = XLSX.read(data, { type: 'array' });
+                const sheet = workbook.Sheets[workbook.SheetNames[0]];
+                const json = XLSX.utils.sheet_to_json(sheet);
+
+                json.forEach(row => {
+                    let en = row['英文名稱'] || row['English Name'] || row['english name'];
+                    let zh = row['中文名稱'] || row['Chinese Name'] || row['chinese name'];
+                    if (en) {
+                        referenceLibrary.push({ 
+                            en: String(en).trim(), 
+                            zh: String(zh || "").trim() 
+                        });
+                    }
+                });
+                loadedCount++;
+            }
+
+            statusDiv.innerHTML = `<span class="status-ready">✅ 已讀取 ${loadedCount} 個參考檔，共 ${referenceLibrary.length} 筆資料。</span>`;
+            
+            // 解鎖第二步
+            const sourceSec = document.getElementById('source-section');
+            sourceSec.classList.remove('disabled');
+            sourceSec.style.opacity = "1";
+            sourceSec.style.pointerEvents = "auto"; 
+            sourceSec.classList.add('active');
+
+        } catch (err) {
+            alert("讀取 ODS 失敗，請檢查檔案內容。");
+        }
+    });
+
+    // 2. 處理 Excel 來源資料讀取
+    document.getElementById('source-file').addEventListener('change', async function(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+
+        sourceFileName = file.name.replace(/\.[^/.]+$/, "");
+        const statusDiv = document.getElementById('main-status');
+        statusDiv.innerText = "正在讀取 Excel 欄位...";
+
+        try {
+            const data = await file.arrayBuffer();
+            sourceWorkbook = new ExcelJS.Workbook();
+            await sourceWorkbook.xlsx.load(data);
+            
+            const worksheet = sourceWorkbook.getWorksheet(1);
+            const dropdown = document.getElementById('col-dropdown');
+            dropdown.innerHTML = '<option value="">-- 請選擇欄位 --</option>';
+
+            worksheet.getRow(1).eachCell({ includeEmpty: true }, (cell, colNumber) => {
+                let opt = document.createElement('option');
+                opt.value = colNumber;
+                opt.textContent = cell.text || `欄位 ${colNumber}`;
+                dropdown.appendChild(opt);
+            });
+
+            document.getElementById('source-col-select').style.display = "block";
+            document.getElementById('run-btn').disabled = false;
+            statusDiv.innerText = "Excel 讀取完成。";
+        } catch (err) {
+            alert("讀取 Excel 失敗。");
+        }
+    });
+
+    // 3. 核心比對運算
+    document.getElementById('run-btn').onclick = async function() {
+        const targetColIndex = parseInt(document.getElementById('col-dropdown').value);
+        if(!targetColIndex) return alert("請先選取欄位");
+
+        const statusDiv = document.getElementById('main-status');
+        statusDiv.innerText = "深度分析比對中，請稍候...";
+
+        const sheet1Data = []; // 完全相同
+        const sheet2Data = []; // 被包含者
+        const sheet3Data = []; // 包含者
+
+        const sourceSheet = sourceWorkbook.getWorksheet(1);
+
+        sourceSheet.eachRow((row, rowNumber) => {
+            if (rowNumber === 1) return; // 跳過標題
+
+            const sourceText = String(row.getCell(targetColIndex).value || "").trim();
+            if (!sourceText) return;
+
+            const sourceLower = sourceText.toLowerCase();
+            const sourceWords = tokenize(sourceLower);
+
+            referenceLibrary.forEach(ref => {
+                const refLower = ref.en.toLowerCase();
+                const refWords = tokenize(refLower);
+
+                // --- 邏輯 1：完全相同 ---
+                if (sourceLower === refLower) {
+                    sheet1Data.push({ '英文名稱': ref.en, '中文名稱': ref.zh });
+                    return; 
+                }
+
+                // --- 邏輯 2：來源單字出現在較長的參考名稱中 (Source < Ref) ---
+                if (sourceLower.length < refLower.length) {
+                    if (refWords.includes(sourceLower)) {
+                        sheet2Data.push({ '來源資料內容': sourceText, '參考資料英文': ref.en, '參考資料中文': ref.zh });
+                    }
+                }
+
+                // --- 邏輯 3：來源內容包含參考單字 (Source > Ref) ---
+                if (sourceLower.length > refLower.length) {
+                    // 只要參考名稱作為單字出現在來源中即成立
+                    if (sourceWords.includes(refLower)) {
+                        sheet3Data.push({ '來源資料內容': sourceText, '參考資料英文': ref.en, '參考資料中文': ref.zh });
+                    }
+                }
+            });
+        });
+
+        // 產出結果檔案
+        const outWb = new ExcelJS.Workbook();
+        
+        const createSheet = (name, headers, data) => {
+            const s = outWb.addWorksheet(name);
+            s.addRow(headers).font = { bold: true };
+            data.forEach(d => {
+                s.addRow(Object.values(d));
+            });
+            s.columns.forEach(col => { col.width = 30; });
+        };
+
+        createSheet('參考資料一', ['英文名稱', '中文名稱'], sheet1Data);
+        createSheet('參考資料二', ['來源資料內容', '參考資料英文', '參考資料中文'], sheet2Data);
+        createSheet('參考資料三', ['來源資料內容', '參考資料英文', '參考資料中文'], sheet3Data);
+
+        const buffer = await outWb.xlsx.writeBuffer();
+        const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${sourceFileName}_參考資料表.xlsx`;
+        a.click();
+        statusDiv.innerText = "✅ 比對完成，檔案已成功下載！";
+    };
+
+    /**
+     * 工具：斷詞處理 (去除標點並轉小寫)
+     */
+    function tokenize(str) {
+        return str.toLowerCase().split(/[\s,.\-_()/]+/).filter(w => w.length > 0);
+    }
+</script>
+
+</body>
+</html>
