@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>學術名詞審查比對助手</title>
+    <title>學術名詞審查比對助手 (優化版)</title>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
     <style>
@@ -13,7 +13,6 @@
         
         h2 { color: var(--primary); text-align: center; margin-bottom: 20px; border-bottom: 2px solid #eee; padding-bottom: 15px; }
 
-        /* 使用說明樣式 */
         .instruction-card { background: #e8f0fe; border-left: 5px solid var(--primary); padding: 20px; border-radius: 8px; margin-bottom: 30px; font-size: 14px; }
         .instruction-card h3 { margin-top: 0; color: var(--primary); font-size: 16px; }
         .rule-table { width: 100%; border-collapse: collapse; margin-top: 10px; background: white; border-radius: 4px; overflow: hidden; }
@@ -47,7 +46,7 @@
 
     <div class="instruction-card">
         <h3>💡 工具使用說明</h3>
-        <p>本工具用於比對「來源 Excel」與「參考 ODS」之間的英文名稱關聯。比對採 <b>不分大小寫</b> 且 <b>以單字為單位</b>（避免字元片段誤判）。</p>
+        <p>本工具用於比對「來源 Excel」與「參考 ODS」之間的英文名稱關聯。比對採 <b>不分大小寫</b> 且 <b>自動清除首尾空白（含全形）</b>。</p>
         <table class="rule-table">
             <thead>
                 <tr>
@@ -79,14 +78,14 @@
     
     <div class="section" id="ref-section">
         <span class="label-title">1. 建置參考庫 (ODS 檔案)</span>
-        <div class="hint">可一次選取或拖入多個 ODS。檔案內需含「英文名稱」與「中文名稱」欄位。</div>
+        <div class="hint">可一次選取多個 ODS。系統會自動清除名稱前後的半形與全形空白。</div>
         <input type="file" id="ref-files" accept=".ods" multiple />
         <div id="ref-status"></div>
     </div>
 
     <div class="section disabled" id="source-section">
         <span class="label-title">2. 上傳比對資料 (Excel 檔案)</span>
-        <div class="hint">請上傳欲進行比對分析的來源 .xlsx 檔案。</div>
+        <div class="hint">請上傳欲分析的來源 .xlsx 檔案。</div>
         <input type="file" id="source-file" accept=".xlsx" />
         
         <div id="source-col-select" style="display:none;">
@@ -103,6 +102,12 @@
     let referenceLibrary = []; 
     let sourceWorkbook = null;
     let sourceFileName = "";
+
+    // 統一的清除空白工具：包含半形與全形空白
+    function cleanTrim(str) {
+        if (!str) return "";
+        return String(str).replace(/^[\s\u3000]+|[\s\u3000]+$/g, '');
+    }
 
     // 1. 處理 ODS 參考資料讀取
     document.getElementById('ref-files').addEventListener('change', async function(e) {
@@ -124,10 +129,12 @@
                 json.forEach(row => {
                     let en = row['英文名稱'] || row['English Name'] || row['english name'];
                     let zh = row['中文名稱'] || row['Chinese Name'] || row['chinese name'];
+                    
                     if (en) {
+                        // 修改點：讀取時即清除首尾全半形空白
                         referenceLibrary.push({ 
-                            en: String(en).trim(), 
-                            zh: String(zh || "").trim() 
+                            en: cleanTrim(en), 
+                            zh: cleanTrim(zh) 
                         });
                     }
                 });
@@ -136,7 +143,6 @@
 
             statusDiv.innerHTML = `<span class="status-ready">✅ 已讀取 ${loadedCount} 個參考檔，共 ${referenceLibrary.length} 筆資料。</span>`;
             
-            // 解鎖第二步
             const sourceSec = document.getElementById('source-section');
             sourceSec.classList.remove('disabled');
             sourceSec.style.opacity = "1";
@@ -144,6 +150,7 @@
             sourceSec.classList.add('active');
 
         } catch (err) {
+            console.error(err);
             alert("讀取 ODS 失敗，請檢查檔案內容。");
         }
     });
@@ -198,7 +205,10 @@
         sourceSheet.eachRow((row, rowNumber) => {
             if (rowNumber === 1) return; // 跳過標題
 
-            const sourceText = String(row.getCell(targetColIndex).value || "").trim();
+            // 修改點：比對前清除來源文字首尾全半形空白
+            const rawValue = row.getCell(targetColIndex).value || "";
+            const sourceText = cleanTrim(rawValue);
+            
             if (!sourceText) return;
 
             const sourceLower = sourceText.toLowerCase();
@@ -223,7 +233,6 @@
 
                 // --- 邏輯 3：來源內容包含參考單字 (Source > Ref) ---
                 if (sourceLower.length > refLower.length) {
-                    // 只要參考名稱作為單字出現在來源中即成立
                     if (sourceWords.includes(refLower)) {
                         sheet3Data.push({ '來源資料內容': sourceText, '參考資料英文': ref.en, '參考資料中文': ref.zh });
                     }
@@ -252,16 +261,21 @@
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${sourceFileName}_參考資料表.xlsx`;
+        a.download = `${sourceFileName}_比對結果表.xlsx`;
         a.click();
         statusDiv.innerText = "✅ 比對完成，檔案已成功下載！";
     };
 
     /**
-     * 工具：斷詞處理 (去除標點並轉小寫)
+     * 工具：斷詞處理
+     * 修改點：將全形空白先轉為半形，再進行正則分割，確保斷詞精準
      */
     function tokenize(str) {
-        return str.toLowerCase().split(/[\s,.\-_()/]+/).filter(w => w.length > 0);
+        if (!str) return [];
+        return str.toLowerCase()
+                  .replace(/\u3000/g, ' ') 
+                  .split(/[\s,.\-_()/]+/)
+                  .filter(w => w.length > 0);
     }
 </script>
 
